@@ -40,6 +40,15 @@ class OutputData:
     apparent_power: int
     load_percentage: int
     frequency: int
+    l2_voltage: Optional[float] = None
+    l2_current: Optional[float] = None
+    l2_power: Optional[int] = None
+    l2_apparent_power: Optional[int] = None
+    l2_load_percentage: Optional[int] = None
+    total_current: Optional[float] = None
+    total_power: Optional[int] = None
+    total_apparent_power: Optional[int] = None
+    total_load_percentage: Optional[int] = None
 
 class OperatingMode(Enum):
     SUB = 2
@@ -124,6 +133,15 @@ ISOLAR_SMG_II_11K = ModelConfig(
         "output_apparent_power": RegisterConfig(349),
         "output_load_percentage": RegisterConfig(350),
         "output_frequency": RegisterConfig(607),
+        "output_l2_voltage": RegisterConfig(384, 0.1),
+        "output_l2_current": RegisterConfig(385, 0.1),
+        "output_l2_power": RegisterConfig(386),
+        "output_l2_apparent_power": RegisterConfig(387),
+        "output_l2_load_percentage": RegisterConfig(388),
+        "output_total_current": RegisterConfig(252, 0.1),
+        "output_total_power": RegisterConfig(254),
+        "output_total_apparent_power": RegisterConfig(255),
+        "output_total_load_percentage": RegisterConfig(256),
         "time_register_0": RegisterConfig(696, processor=int),  # Year
         "time_register_1": RegisterConfig(697, processor=int),  # Month
         "time_register_2": RegisterConfig(698, processor=int),  # Day
@@ -170,6 +188,15 @@ ISOLAR_SMG_II_6K = ModelConfig(
         "output_apparent_power": RegisterConfig(214),
         "output_load_percentage": RegisterConfig(225, 0.01),
         "output_frequency": RegisterConfig(212),
+        "output_l2_voltage": RegisterConfig(0),  # Not supported
+        "output_l2_current": RegisterConfig(0),  # Not supported
+        "output_l2_power": RegisterConfig(0),    # Not supported
+        "output_l2_apparent_power": RegisterConfig(0),  # Not supported
+        "output_l2_load_percentage": RegisterConfig(0),  # Not supported
+        "output_total_current": RegisterConfig(0),  # Not supported
+        "output_total_power": RegisterConfig(0),    # Not supported
+        "output_total_apparent_power": RegisterConfig(0),  # Not supported
+        "output_total_load_percentage": RegisterConfig(0),  # Not supported
         "time_register_0": RegisterConfig(696, processor=int),  # Year
         "time_register_1": RegisterConfig(697, processor=int),  # Month
         "time_register_2": RegisterConfig(698, processor=int),  # Day

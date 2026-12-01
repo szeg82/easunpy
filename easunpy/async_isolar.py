@@ -219,14 +219,23 @@ class AsyncISolar:
     def _create_output_data(self, values: Dict[str, Any]) -> Optional[OutputData]:
         """Create OutputData object from processed values."""
         try:
-            if any(key in values for key in ["output_voltage", "output_power"]):
+            if any(key in values for key in ["output_voltage", "output_power", "output_l2_voltage", "output_l2_power", "output_total_power"]):
                 return OutputData(
                     voltage=values.get("output_voltage"),
                     current=values.get("output_current"),
                     power=values.get("output_power"),
                     apparent_power=values.get("output_apparent_power"),
                     load_percentage=values.get("output_load_percentage"),
-                    frequency=values.get("output_frequency")
+                    frequency=values.get("output_frequency"),
+                    l2_voltage=values.get("output_l2_voltage"),
+                    l2_current=values.get("output_l2_current"),
+                    l2_power=values.get("output_l2_power"),
+                    l2_apparent_power=values.get("output_l2_apparent_power"),
+                    l2_load_percentage=values.get("output_l2_load_percentage"),
+                    total_current=values.get("output_total_current"),
+                    total_power=values.get("output_total_power"),
+                    total_apparent_power=values.get("output_total_apparent_power"),
+                    total_load_percentage=values.get("output_total_load_percentage"),
                 )
         except Exception as e:
             logger.warning(f"Failed to create OutputData: {e}")

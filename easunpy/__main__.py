@@ -119,11 +119,33 @@ def create_dashboard(inverter_data: InverterData, status_message: str | Text = "
         grid_output_table.add_row("Grid Frequency", f"{inverter_data.grid.frequency/100:.2f}Hz")
     
     if inverter_data.output:
-        grid_output_table.add_row("Output Voltage", f"{inverter_data.output.voltage:.1f}V")
-        grid_output_table.add_row("Output Current", f"{inverter_data.output.current:.1f}A")
-        grid_output_table.add_row("Output Power", f"{inverter_data.output.power}W")
-        grid_output_table.add_row("Output Load", f"{inverter_data.output.load_percentage}%")
-        grid_output_table.add_row("Output Frequency", f"{inverter_data.output.frequency/100:.1f}Hz")
+        if inverter_data.output.voltage is not None:
+            grid_output_table.add_row("Output Voltage", f"{inverter_data.output.voltage:.1f}V")
+        if inverter_data.output.current is not None:
+            grid_output_table.add_row("Output Current", f"{inverter_data.output.current:.1f}A")
+        if inverter_data.output.power is not None:
+            grid_output_table.add_row("Output Power", f"{inverter_data.output.power}W")
+        if inverter_data.output.load_percentage is not None:
+            grid_output_table.add_row("Output Load", f"{inverter_data.output.load_percentage}%")
+        if inverter_data.output.frequency is not None:
+            grid_output_table.add_row("Output Frequency", f"{inverter_data.output.frequency/100:.1f}Hz")
+        if inverter_data.output.l2_voltage is not None and (
+            inverter_data.output.l2_voltage > 0
+            or (inverter_data.output.l2_power is not None and inverter_data.output.l2_power != 0)
+        ):
+            grid_output_table.add_row("Output L2 Voltage", f"{inverter_data.output.l2_voltage:.1f}V")
+            if inverter_data.output.l2_current is not None:
+                grid_output_table.add_row("Output L2 Current", f"{inverter_data.output.l2_current:.1f}A")
+            if inverter_data.output.l2_power is not None:
+                grid_output_table.add_row("Output L2 Power", f"{inverter_data.output.l2_power}W")
+            if inverter_data.output.l2_load_percentage is not None:
+                grid_output_table.add_row("Output L2 Load", f"{inverter_data.output.l2_load_percentage}%")
+        if inverter_data.output.total_power is not None:
+            if inverter_data.output.total_current is not None:
+                grid_output_table.add_row("Output Total Current", f"{inverter_data.output.total_current:.1f}A")
+            grid_output_table.add_row("Output Total Power", f"{inverter_data.output.total_power}W")
+            if inverter_data.output.total_load_percentage is not None:
+                grid_output_table.add_row("Output Total Load", f"{inverter_data.output.total_load_percentage}%")
 
     # Add timestamp and status with right alignment for status
     header = Table.grid(padding=(0, 1))
@@ -260,6 +282,27 @@ async def print_single_update(inverter_data: InverterData):
             console.print(f"Load: {inverter_data.output.load_percentage}%")
         if inverter_data.output.frequency is not None:
             console.print(f"Frequency: {inverter_data.output.frequency/100:.1f}Hz")
+        if inverter_data.output.l2_voltage is not None and (
+            inverter_data.output.l2_voltage > 0
+            or (inverter_data.output.l2_power is not None and inverter_data.output.l2_power != 0)
+        ):
+            console.print(f"L2 Voltage: {inverter_data.output.l2_voltage:.1f}V")
+            if inverter_data.output.l2_current is not None:
+                console.print(f"L2 Current: {inverter_data.output.l2_current:.1f}A")
+            if inverter_data.output.l2_power is not None:
+                console.print(f"L2 Power: {inverter_data.output.l2_power}W")
+            if inverter_data.output.l2_apparent_power is not None:
+                console.print(f"L2 Apparent Power: {inverter_data.output.l2_apparent_power}VA")
+            if inverter_data.output.l2_load_percentage is not None:
+                console.print(f"L2 Load: {inverter_data.output.l2_load_percentage}%")
+        if inverter_data.output.total_power is not None:
+            if inverter_data.output.total_current is not None:
+                console.print(f"Total Current: {inverter_data.output.total_current:.1f}A")
+            console.print(f"Total Power: {inverter_data.output.total_power}W")
+            if inverter_data.output.total_apparent_power is not None:
+                console.print(f"Total Apparent Power: {inverter_data.output.total_apparent_power}VA")
+            if inverter_data.output.total_load_percentage is not None:
+                console.print(f"Total Load: {inverter_data.output.total_load_percentage}%")
 
 async def main():
     parser = argparse.ArgumentParser(description='Easun Inverter Monitor')
