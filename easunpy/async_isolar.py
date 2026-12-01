@@ -4,7 +4,12 @@ from .async_modbusclient import AsyncModbusClient
 from .modbusclient import create_request, create_write_request, decode_modbus_response
 from .isolar import BatteryData, PVData, GridData, OutputData, SystemStatus, OperatingMode
 import datetime
-from .models import MODEL_CONFIGS, ModelConfig
+from .models import (
+    MODEL_CONFIGS,
+    ModelConfig,
+    OUTPUT_SOURCE_PRIORITY_MAP,
+    CHARGER_SOURCE_PRIORITY_MAP,
+)
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -174,7 +179,8 @@ class AsyncISolar:
                     current=values["battery_current"],
                     power=values["battery_power"],
                     soc=values["battery_soc"],
-                    temperature=values["battery_temperature"]
+                    temperature=values["battery_temperature"],
+                    ac_charging_power=values.get("ac_charging_power"),
                 )
         except Exception as e:
             logger.warning(f"Failed to create BatteryData: {e}")
@@ -185,6 +191,13 @@ class AsyncISolar:
         try:
             # Check if we have at least some PV data
             if any(key in values for key in ["pv_total_power", "pv1_voltage", "pv2_voltage", "pv_temperature"]):
+                if "pv_energy_total_high" in values and "pv_energy_total_low" in values:
+                    pv_generated_total = round(
+                        ((values["pv_energy_total_high"] << 16) | values["pv_energy_total_low"]) * 0.01,
+                        2,
+                    )
+                else:
+                    pv_generated_total = values.get("pv_energy_total")
                 return PVData(
                     total_power=values.get("pv_total_power"),
                     charging_power=values.get("pv_charging_power"),
@@ -197,7 +210,7 @@ class AsyncISolar:
                     pv2_current=values.get("pv2_current"),
                     pv2_power=values.get("pv2_power"),
                     pv_generated_today=values.get("pv_energy_today"),
-                    pv_generated_total=values.get("pv_energy_total")
+                    pv_generated_total=pv_generated_total
                 )
         except Exception as e:
             logger.warning(f"Failed to create PVData: {e}")
@@ -206,11 +219,12 @@ class AsyncISolar:
     def _create_grid_data(self, values: Dict[str, Any]) -> Optional[GridData]:
         """Create GridData object from processed values."""
         try:
-            if any(key in values for key in ["grid_voltage", "grid_power", "grid_frequency"]):
+            if any(key in values for key in ["grid_voltage", "grid_current", "grid_power", "grid_frequency"]):
                 return GridData(
                     voltage=values.get("grid_voltage"),
                     power=values.get("grid_power"),
-                    frequency=values.get("grid_frequency")
+                    frequency=values.get("grid_frequency"),
+                    current=values.get("grid_current"),
                 )
         except Exception as e:
             logger.warning(f"Failed to create GridData: {e}")
@@ -241,6 +255,20 @@ class AsyncISolar:
             logger.warning(f"Failed to create OutputData: {e}")
         return None
         
+    def _decode_serial_number(self, values: Dict[str, Any]) -> Optional[str]:
+        """Decode ASCII serial number from consecutive 16-bit registers."""
+        raw_bytes = bytearray()
+        for i in range(10):
+            key = f"serial_number_{i}"
+            if key not in values:
+                break
+            reg_val = values[key]
+            for byte in ((reg_val >> 8) & 0xFF, reg_val & 0xFF):
+                if byte == 0:
+                    return raw_bytes.decode("ascii", errors="ignore") or None
+                raw_bytes.append(byte)
+        return raw_bytes.decode("ascii", errors="ignore") or None
+
     def _create_system_status(self, values: Dict[str, Any]) -> Optional[SystemStatus]:
         """Create SystemStatus object from processed values."""
         try:
@@ -263,29 +291,29 @@ class AsyncISolar:
                 mode_value = values["operation_mode"]
                 try:
                     op_mode = OperatingMode(mode_value)
-                    return SystemStatus(
-                        operating_mode=op_mode,
-                        mode_name=op_mode.name,
-                        inverter_time=inverter_timestamp,
-                        output_source_priority=values.get("output_source_priority"),
-                        charger_source_priority=values.get("charger_source_priority"),
-                        bulk_charging_voltage=values.get("bulk_charging_voltage"),
-                        floating_charging_voltage=values.get("floating_charging_voltage"),
-                        max_charging_current=values.get("max_charging_current"),
-                        max_mains_charging_current=values.get("max_mains_charging_current")
-                    )
+                    mode_name = op_mode.name
                 except ValueError:
-                    return SystemStatus(
-                        operating_mode=OperatingMode.FAULT,
-                        mode_name=f"UNKNOWN ({mode_value})",
-                        inverter_time=inverter_timestamp,
-                        output_source_priority=values.get("output_source_priority"),
-                        charger_source_priority=values.get("charger_source_priority"),
-                        bulk_charging_voltage=values.get("bulk_charging_voltage"),
-                        floating_charging_voltage=values.get("floating_charging_voltage"),
-                        max_charging_current=values.get("max_charging_current"),
-                        max_mains_charging_current=values.get("max_mains_charging_current")
-                    )
+                    op_mode = OperatingMode.FAULT
+                    mode_name = f"UNKNOWN ({mode_value})"
+
+                out_prio = values.get("output_source_priority")
+                chg_prio = values.get("charger_source_priority")
+                return SystemStatus(
+                    operating_mode=op_mode,
+                    mode_name=mode_name,
+                    inverter_time=inverter_timestamp,
+                    output_source_priority=out_prio,
+                    charger_source_priority=chg_prio,
+                    bulk_charging_voltage=values.get("bulk_charging_voltage"),
+                    floating_charging_voltage=values.get("floating_charging_voltage"),
+                    max_charging_current=values.get("max_charging_current"),
+                    max_mains_charging_current=values.get("max_mains_charging_current"),
+                    inverter_temperature=values.get("inverter_temperature"),
+                    protocol_number=values.get("protocol_number"),
+                    serial_number=self._decode_serial_number(values),
+                    output_source_priority_name=OUTPUT_SOURCE_PRIORITY_MAP.get(out_prio, str(out_prio)) if out_prio is not None else None,
+                    charger_source_priority_name=CHARGER_SOURCE_PRIORITY_MAP.get(chg_prio, str(chg_prio)) if chg_prio is not None else None,
+                )
         except Exception as e:
             logger.warning(f"Failed to create SystemStatus: {e}")
         return None 

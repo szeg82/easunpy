@@ -10,6 +10,7 @@ class BatteryData:
     power: int
     soc: int
     temperature: int
+    ac_charging_power: Optional[int] = None
 
 @dataclass
 class PVData:
@@ -31,6 +32,7 @@ class GridData:
     voltage: float
     power: int
     frequency: int
+    current: Optional[float] = None
 
 @dataclass
 class OutputData:
@@ -51,8 +53,26 @@ class OutputData:
     total_load_percentage: Optional[int] = None
 
 class OperatingMode(Enum):
+    POWER_ON = 0
+    STANDBY = 1
     SUB = 2
     SBU = 3
+    BYPASS = 4
+    CHARGING = 5
+    FAULT = 6
+
+OUTPUT_SOURCE_PRIORITY_MAP = {
+    1: "SUB",
+    2: "SBU",
+    3: "SUF",
+}
+
+CHARGER_SOURCE_PRIORITY_MAP = {
+    1: "SOF",
+    2: "SNU",
+    3: "OSO",
+    4: "SOR",
+}
 
 @dataclass
 class SystemStatus:
@@ -65,6 +85,11 @@ class SystemStatus:
     floating_charging_voltage: Optional[int] = None
     max_charging_current: Optional[int] = None
     max_mains_charging_current: Optional[int] = None
+    inverter_temperature: Optional[int] = None
+    protocol_number: Optional[int] = None
+    serial_number: Optional[str] = None
+    output_source_priority_name: Optional[str] = None
+    charger_source_priority_name: Optional[str] = None
 
 
 @dataclass
@@ -107,7 +132,11 @@ class ModelConfig:
 ISOLAR_SMG_II_11K = ModelConfig(
     name="ISOLAR_SMG_II_11K",
     register_map={
+        "protocol_number": RegisterConfig(184, processor=int),
+        **{f"serial_number_{i}": RegisterConfig(186 + i, processor=lambda v: v & 0xFFFF) for i in range(10)},
         "operation_mode": RegisterConfig(201),
+        "ac_charging_power": RegisterConfig(206),
+        "inverter_temperature": RegisterConfig(231),
         "battery_voltage": RegisterConfig(277, 0.1),
         "battery_current": RegisterConfig(278, 0.1),
         "battery_power": RegisterConfig(279),
@@ -126,13 +155,13 @@ ISOLAR_SMG_II_11K = ModelConfig(
         "grid_voltage": RegisterConfig(338, 0.1),
         "grid_current": RegisterConfig(339, 0.1),
         "grid_power": RegisterConfig(340),
-        "grid_frequency": RegisterConfig(607),
+        "grid_frequency": RegisterConfig(203),
         "output_voltage": RegisterConfig(346, 0.1),
         "output_current": RegisterConfig(347, 0.1),
         "output_power": RegisterConfig(348),
         "output_apparent_power": RegisterConfig(349),
         "output_load_percentage": RegisterConfig(350),
-        "output_frequency": RegisterConfig(607),
+        "output_frequency": RegisterConfig(253),
         "output_l2_voltage": RegisterConfig(384, 0.1),
         "output_l2_current": RegisterConfig(385, 0.1),
         "output_l2_power": RegisterConfig(386),
@@ -149,9 +178,10 @@ ISOLAR_SMG_II_11K = ModelConfig(
         "time_register_4": RegisterConfig(700, processor=int),  # Minute
         "time_register_5": RegisterConfig(701, processor=int),  # Second
         "pv_energy_today": RegisterConfig(702, 0.01),
-        "pv_energy_total": RegisterConfig(703, 0.01),
-        #"output_source_priority": RegisterConfig(601),
-        #"charger_source_priority": RegisterConfig(632),
+        "pv_energy_total_high": RegisterConfig(703, processor=lambda v: v & 0xFFFF),
+        "pv_energy_total_low": RegisterConfig(704, processor=lambda v: v & 0xFFFF),
+        "output_source_priority": RegisterConfig(601),
+        "charger_source_priority": RegisterConfig(632),
         #"bulk_charging_voltage": RegisterConfig(637),
         #"floating_charging_voltage": RegisterConfig(638),
         #"max_charging_current": RegisterConfig(640),
@@ -162,7 +192,10 @@ ISOLAR_SMG_II_11K = ModelConfig(
 ISOLAR_SMG_II_6K = ModelConfig(
     name="ISOLAR_SMG_II_6K",
     register_map={
+        "protocol_number": RegisterConfig(0),  # Not supported
         "operation_mode": RegisterConfig(201),
+        "ac_charging_power": RegisterConfig(0),  # Not supported
+        "inverter_temperature": RegisterConfig(227),  # Inverter temperature
         "battery_voltage": RegisterConfig(215, 0.1),
         "battery_current": RegisterConfig(216, 0.1),
         "battery_power": RegisterConfig(217),

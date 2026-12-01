@@ -256,6 +256,7 @@ async def async_setup_entry(
         EasunSensor(data_collector, "battery_power", "Battery Power", UnitOfPower.WATT, "battery", "power", None, config_entry.entry_id),
         EasunSensor(data_collector, "battery_soc", "Battery State of Charge", PERCENTAGE, "battery", "soc", None, config_entry.entry_id),
         EasunSensor(data_collector, "battery_temperature", "Battery Temperature", UnitOfTemperature.CELSIUS, "battery", "temperature", None, config_entry.entry_id),
+        EasunSensor(data_collector, "ac_charging_power", "AC Charging Power", UnitOfPower.WATT, "battery", "ac_charging_power", None, config_entry.entry_id),
         EasunSensor(data_collector, "pv_total_power", "PV Total Power", UnitOfPower.WATT, "pv", "total_power", None, config_entry.entry_id),
         EasunSensor(data_collector, "pv_charging_power", "PV Charging Power", UnitOfPower.WATT, "pv", "charging_power", None, config_entry.entry_id),
         EasunSensor(data_collector, "pv_charging_current", "PV Charging Current", UnitOfElectricCurrent.AMPERE, "pv", "charging_current", None, config_entry.entry_id),
@@ -269,6 +270,7 @@ async def async_setup_entry(
         EasunSensor(data_collector, "pv_generated_today", "PV Generated Today", UnitOfEnergy.KILO_WATT_HOUR, "pv", "pv_generated_today", None, config_entry.entry_id),
         EasunSensor(data_collector, "pv_generated_total", "PV Generated Total", UnitOfEnergy.KILO_WATT_HOUR, "pv", "pv_generated_total", None, config_entry.entry_id),
         EasunSensor(data_collector, "grid_voltage", "Grid Voltage", UnitOfElectricPotential.VOLT, "grid", "voltage", None, config_entry.entry_id),
+        EasunSensor(data_collector, "grid_current", "Grid Current", UnitOfElectricCurrent.AMPERE, "grid", "current", None, config_entry.entry_id),
         EasunSensor(data_collector, "grid_power", "Grid Power", UnitOfPower.WATT, "grid", "power", None, config_entry.entry_id),
         EasunSensor(data_collector, "grid_frequency", "Grid Frequency", UnitOfFrequency.HERTZ, "grid", "frequency", frequency_converter, config_entry.entry_id),
         EasunSensor(data_collector, "output_voltage", "Output Voltage", UnitOfElectricPotential.VOLT, "output", "voltage", None, config_entry.entry_id),
@@ -288,6 +290,11 @@ async def async_setup_entry(
         EasunSensor(data_collector, "output_total_load_percentage", "Output Total Load Percentage", PERCENTAGE, "output", "total_load_percentage", None, config_entry.entry_id),
         EasunSensor(data_collector, "operating_mode", "Operating Mode", None, "system", "mode_name", None, config_entry.entry_id),
         EasunSensor(data_collector, "inverter_time", "Inverter Time", None, "system", "inverter_time", None, config_entry.entry_id),
+        EasunSensor(data_collector, "inverter_temperature", "Inverter Module Temperature", UnitOfTemperature.CELSIUS, "system", "inverter_temperature", None, config_entry.entry_id),
+        EasunSensor(data_collector, "output_source_priority", "Output Source Priority", None, "system", "output_source_priority_name", None, config_entry.entry_id),
+        EasunSensor(data_collector, "charger_source_priority", "Charger Source Priority", None, "system", "charger_source_priority_name", None, config_entry.entry_id),
+        EasunSensor(data_collector, "protocol_number", "Protocol Number", None, "system", "protocol_number", None, config_entry.entry_id),
+        EasunSensor(data_collector, "serial_number", "Serial Number", None, "system", "serial_number", None, config_entry.entry_id),
     ]
     
     add_entities(entities, False)  # Set update_before_add to False since we're managing updates separately
