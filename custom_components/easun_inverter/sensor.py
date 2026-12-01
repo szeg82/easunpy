@@ -20,7 +20,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.event import async_track_time_interval
 
 from . import DOMAIN  # Import DOMAIN from __init__.py
-from easunpy.async_isolar import AsyncISolar
+from .easunpy.async_isolar import AsyncISolar
 
 _LOGGER = logging.getLogger(__name__)
 
