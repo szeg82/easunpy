@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 import homeassistant.helpers.config_validation as cv
+import voluptuous as vol
 import logging
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +59,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     
     # Forward the setup to the sensor platform
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if not hass.services.has_service(DOMAIN, "probe_registers"):
+        async def handle_probe_registers(call: ServiceCall) -> dict:
+            """Read config registers (600-695) and optionally test FC 0x06/0x10 writes."""
+            test_write_reg = call.data.get("test_write_reg")
+            results = {}
+            for eid, edata in hass.data.get(DOMAIN, {}).items():
+                coordinator = edata.get("coordinator") if isinstance(edata, dict) else None
+                if coordinator is not None:
+                    res = await coordinator.async_probe_registers(test_write_reg=test_write_reg)
+                    _LOGGER.warning("Easun probe_registers (%s): %s", eid, res)
+                    results[eid] = res
+            return results
+
+        hass.services.async_register(
+            DOMAIN,
+            "probe_registers",
+            handle_probe_registers,
+            schema=vol.Schema({vol.Optional("test_write_reg"): vol.Coerce(int)}),
+            supports_response=SupportsResponse.OPTIONAL,
+        )
     
     return True
 
@@ -65,11 +87,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading Easun ISolar Inverter config entry")
     
-    # Cleanup any update listeners
+    # Cleanup any update listeners and close open Modbus TCP socket
     if entry.entry_id in hass.data[DOMAIN]:
-        if "update_listener" in hass.data[DOMAIN][entry.entry_id]:
+        entry_data = hass.data[DOMAIN][entry.entry_id]
+        if "update_listener" in entry_data:
             _LOGGER.debug("Cancelling update listener")
-            hass.data[DOMAIN][entry.entry_id]["update_listener"]()
+            entry_data["update_listener"]()
+        if "coordinator" in entry_data:
+            await entry_data["coordinator"].async_close()
     
     # Unload the sensor platform
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -78,5 +103,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok and entry.entry_id in hass.data[DOMAIN]:
         _LOGGER.debug("Removing entry data")
         hass.data[DOMAIN].pop(entry.entry_id)
+
+    if unload_ok and not hass.data.get(DOMAIN) and hass.services.has_service(DOMAIN, "probe_registers"):
+        hass.services.async_remove(DOMAIN, "probe_registers")
     
     return unload_ok 

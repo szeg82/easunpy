@@ -1,7 +1,13 @@
 import logging
 from typing import List, Optional, Dict, Tuple, Any
 from .async_modbusclient import AsyncModbusClient
-from .modbusclient import create_request, create_write_request, decode_modbus_response
+from .modbusclient import (
+    create_request,
+    create_write_request,
+    create_write_multiple_request,
+    decode_modbus_response,
+    decode_write_response,
+)
 from .isolar import BatteryData, PVData, GridData, OutputData, SystemStatus, OperatingMode
 import datetime
 from .models import (
@@ -130,10 +136,54 @@ class AsyncISolar:
         
         if responses and len(responses) > 0:
             logger.debug(f"Write response: {responses[0]}")
-            # Successful write response for function code 06 is a echo of the request
-            return True
+            ok, detail = decode_write_response(responses[0], 0x06)
+            if not ok:
+                logger.error(f"Write failed for {register_name} (address {address}): {detail}")
+            return ok
         
         return False
+
+    async def close(self) -> None:
+        """Close any active Modbus server/socket connection."""
+        await self.client._cleanup_server()
+
+    async def probe_register_ranges(self, ranges: list[tuple[int, int]]) -> Dict[int, Optional[int]]:
+        """Read arbitrary register ranges with single-register fallback on failures."""
+        results: Dict[int, Optional[int]] = {}
+        group_vals = await self._read_registers_bulk(ranges, data_format="Int")
+        for (start, count), vals in zip(ranges, group_vals):
+            if vals is not None:
+                for i, v in enumerate(vals):
+                    results[start + i] = v
+            else:
+                singles = await self._read_registers_bulk(
+                    [(r, 1) for r in range(start, start + count)],
+                    data_format="Int",
+                )
+                for r, sval in zip(range(start, start + count), singles):
+                    results[r] = sval[0] if sval is not None else None
+        return results
+
+    async def test_same_value_write(self, address: int) -> Dict[str, Any]:
+        """Read a register and write back the exact same value using FC 0x06 and 0x10."""
+        vals = await self._read_registers_bulk([(address, 1)], data_format="Int")
+        if not vals or not vals[0]:
+            return {"register": address, "error": "read_failed"}
+        cur_val = vals[0][0] & 0xFFFF
+        req_06 = create_write_request(self._get_next_transaction_id(), 0x0001, 0x00, 0x06, address, cur_val)
+        req_10 = create_write_multiple_request(self._get_next_transaction_id(), 0x0001, 0x00, address, [cur_val])
+        resp_06 = await self.client.send_bulk([req_06], retry_count=1)
+        resp_10 = await self.client.send_bulk([req_10], retry_count=1)
+        ok_06, msg_06 = decode_write_response(resp_06[0] if resp_06 else "", 0x06)
+        ok_10, msg_10 = decode_write_response(resp_10[0] if resp_10 else "", 0x10)
+        return {
+            "register": address,
+            "current_value": cur_val,
+            "fc_0x06_ok": ok_06,
+            "fc_0x06_detail": msg_06,
+            "fc_0x10_ok": ok_10,
+            "fc_0x10_detail": msg_10,
+        }
 
         
     def _create_register_groups(self) -> list[tuple[int, int]]:

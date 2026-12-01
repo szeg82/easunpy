@@ -120,6 +120,23 @@ class DataCollector:
         _LOGGER.info(f"Updating inverter model to: {model}")
         self._isolar.update_model(model)
 
+    async def async_close(self):
+        """Close underlying inverter connection."""
+        await self._isolar.close()
+
+    async def async_probe_registers(self, test_write_reg: int | None = None) -> dict:
+        """Probe config registers (600-695) under the collector lock."""
+        ranges = [(600, 16), (630, 29), (675, 21)]
+        async with self._lock:
+            registers = await self._isolar.probe_register_ranges(ranges)
+            write_test = None
+            if test_write_reg is not None:
+                write_test = await self._isolar.test_same_value_write(test_write_reg)
+        return {
+            "registers": {str(k): v for k, v in sorted(registers.items())},
+            "write_test": write_test,
+        }
+
 class EasunSensor(SensorEntity):
     """Representation of an Easun Inverter sensor."""
 

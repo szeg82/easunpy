@@ -99,42 +99,64 @@ def run_single_request(inverter_ip: str, local_ip: str, request: str):
     response = inverter.send(request)
     return response
 
-# Función para crear la solicitud completa
+def _wrap_rtu_packet(transaction_id: int, protocol_id: int, rtu_body: bytearray) -> str:
+    """Append Modbus CRC16, FF04 prefix, and TCP header to an RTU PDU."""
+    crc = crc16_modbus(rtu_body)
+    rtu_body.extend([crc & 0xFF, (crc >> 8) & 0xFF])
+    framed = bytearray([0xFF, 0x04]) + rtu_body
+    length = len(framed)
+    header = bytearray([
+        (transaction_id >> 8) & 0xFF, transaction_id & 0xFF,
+        (protocol_id >> 8) & 0xFF, protocol_id & 0xFF,
+        (length >> 8) & 0xFF, length & 0xFF,
+    ])
+    return (header + framed).hex()
+
+
 def create_write_request(transaction_id: int, protocol_id: int, unit_id: int, function_code: int,
                         register_address: int, value: int) -> str:
-    """
-    Create a Modbus Write command (0x06) with the correct length and CRC.
-    """
-    # Construir el paquete RTU
+    """Create a Modbus Write Single Register (0x06) command."""
     rtu_packet = bytearray([
         unit_id,
         function_code,
         (register_address >> 8) & 0xFF, register_address & 0xFF,
-        (value >> 8) & 0xFF, value & 0xFF
+        (value >> 8) & 0xFF, value & 0xFF,
     ])
+    return _wrap_rtu_packet(transaction_id, protocol_id, rtu_packet)
 
-    # Calcular el CRC para el paquete RTU
-    crc = crc16_modbus(rtu_packet)
-    crc_low = crc & 0xFF
-    crc_high = (crc >> 8) & 0xFF
 
-    # Agregar CRC al paquete RTU
-    rtu_packet.extend([crc_low, crc_high])
-    
-    # Campo adicional `FF04`
-    rtu_packet = bytearray([0xFF, 0x04]) + rtu_packet
-    
-    # Calcular la longitud total
-    length = len(rtu_packet)
-    
-    # Construir el comando completo
-    command = bytearray([
-        (transaction_id >> 8) & 0xFF, transaction_id & 0xFF,  # Transaction ID
-        (protocol_id >> 8) & 0xFF, protocol_id & 0xFF,        # Protocol ID
-        (length >> 8) & 0xFF, length & 0xFF                  # Longitud
-    ]) + rtu_packet
+def create_write_multiple_request(transaction_id: int, protocol_id: int, unit_id: int,
+                                  register_address: int, values: list[int]) -> str:
+    """Create a Modbus Write Multiple Registers (0x10) command."""
+    count = len(values)
+    rtu_packet = bytearray([
+        unit_id,
+        0x10,
+        (register_address >> 8) & 0xFF, register_address & 0xFF,
+        (count >> 8) & 0xFF, count & 0xFF,
+        count * 2,
+    ])
+    for val in values:
+        u = val & 0xFFFF
+        rtu_packet.extend([(u >> 8) & 0xFF, u & 0xFF])
+    return _wrap_rtu_packet(transaction_id, protocol_id, rtu_packet)
 
-    return command.hex()
+
+def decode_write_response(response: str, expected_func: int) -> tuple[bool, str]:
+    """Verify whether a Modbus write response is an ACK or an exception."""
+    if not response or len(response) < 20:
+        return False, f"empty_or_short ({response})"
+    length = int(response[8:12], 16)
+    rtu_payload = response[12:12 + length * 2]
+    if len(rtu_payload) < 10:
+        return False, f"short_payload ({rtu_payload})"
+    func = int(rtu_payload[6:8], 16)
+    if func & 0x80:
+        exc_code = int(rtu_payload[8:10], 16)
+        return False, f"exception func=0x{func:02x} code={exc_code} raw={response}"
+    if func == expected_func:
+        return True, f"ok func=0x{func:02x} raw={response}"
+    return False, f"unexpected func=0x{func:02x} raw={response}"
 
 def create_request(transaction_id: int, protocol_id: int, unit_id: int, function_code: int,
                    register_address: int, register_offset: int) -> str:
