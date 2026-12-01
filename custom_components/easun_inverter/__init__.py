@@ -14,7 +14,7 @@ DOMAIN = "easun_inverter"
 
 # List of platforms to support. There should be a matching .py file for each,
 # eg. switch.py and sensor.py
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SELECT, Platform.NUMBER, Platform.SWITCH]
 
 # Use config_entry_only_config_schema since we only support config flow
 CONFIG_SCHEMA = cv.config_entry_only_config_schema("easun_inverter")
@@ -57,8 +57,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Initialize domain data
     hass.data.setdefault(DOMAIN, {})
     
-    # Forward the setup to the sensor platform
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Forward sensor first so the coordinator is initialized before control platforms
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SELECT, Platform.NUMBER, Platform.SWITCH])
 
     if not hass.services.has_service(DOMAIN, "probe_registers"):
         async def handle_probe_registers(call: ServiceCall) -> dict:

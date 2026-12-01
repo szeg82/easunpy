@@ -90,6 +90,7 @@ class SystemStatus:
     serial_number: Optional[str] = None
     output_source_priority_name: Optional[str] = None
     charger_source_priority_name: Optional[str] = None
+    config: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -104,6 +105,7 @@ class ModelConfig:
     """Complete configuration for an inverter model."""
     name: str
     register_map: Dict[str, RegisterConfig] = field(default_factory=dict)
+    write_function_code: int = 0x06
     
     # Helper method to get a register address
     def get_address(self, register_name: str) -> Optional[int]:
@@ -131,6 +133,7 @@ class ModelConfig:
 # Define model configurations
 ISOLAR_SMG_II_11K = ModelConfig(
     name="ISOLAR_SMG_II_11K",
+    write_function_code=0x10,
     register_map={
         "protocol_number": RegisterConfig(184, processor=int),
         **{f"serial_number_{i}": RegisterConfig(186 + i, processor=lambda v: v & 0xFFFF) for i in range(10)},
@@ -180,12 +183,52 @@ ISOLAR_SMG_II_11K = ModelConfig(
         "pv_energy_today": RegisterConfig(702, 0.01),
         "pv_energy_total_high": RegisterConfig(703, processor=lambda v: v & 0xFFFF),
         "pv_energy_total_low": RegisterConfig(704, processor=lambda v: v & 0xFFFF),
-        "output_source_priority": RegisterConfig(601),
-        "charger_source_priority": RegisterConfig(632),
-        #"bulk_charging_voltage": RegisterConfig(637),
-        #"floating_charging_voltage": RegisterConfig(638),
-        #"max_charging_current": RegisterConfig(640),
-        #"max_mains_charging_current": RegisterConfig(641),
+        "output_mode": RegisterConfig(600, processor=int),
+        "output_source_priority": RegisterConfig(601, processor=int),
+        "secondary_output_priority": RegisterConfig(602, processor=int),
+        "secondary_output_priority_start_time": RegisterConfig(603, processor=int),
+        "secondary_output_priority_end_time": RegisterConfig(604, processor=int),
+        "output_voltage_setting": RegisterConfig(606, processor=int),
+        "output_frequency_setting": RegisterConfig(607, processor=int),
+        "op2_overload_alarm": RegisterConfig(608, processor=int),
+        "op2_output_allowed": RegisterConfig(609, processor=int),
+        "battery_type": RegisterConfig(630, processor=int),
+        "battery_overvoltage_protection": RegisterConfig(631, 0.1),
+        "charger_source_priority": RegisterConfig(632, processor=int),
+        "secondary_charging_priority": RegisterConfig(633, processor=int),
+        "secondary_charging_priority_start_time": RegisterConfig(634, processor=int),
+        "secondary_charging_priority_end_time": RegisterConfig(635, processor=int),
+        "bulk_charging_voltage": RegisterConfig(637, 0.1),
+        "floating_charging_voltage": RegisterConfig(638, 0.1),
+        "float_waiting_time": RegisterConfig(639, processor=int),
+        "max_charging_current": RegisterConfig(640, 0.1),
+        "max_mains_charging_current": RegisterConfig(641, 0.1),
+        "max_discharge_current_protection": RegisterConfig(642, processor=int),
+        "mains_discharge_recovery_voltage": RegisterConfig(643, 0.1),
+        "mains_low_voltage_protection": RegisterConfig(644, 0.1),
+        "offgrid_op1_low_voltage_protection": RegisterConfig(645, 0.1),
+        "offgrid_low_voltage_protection": RegisterConfig(646, 0.1),
+        "ac_low_dc_protection_soc": RegisterConfig(647, processor=int),
+        "ac_low_dc_recovery_soc": RegisterConfig(648, processor=int),
+        "battery_low_cutoff_soc": RegisterConfig(649, processor=int),
+        "offgrid_op1_protection_soc": RegisterConfig(650, processor=int),
+        "battery_eq_enable": RegisterConfig(651, processor=int),
+        "eq_charging_voltage": RegisterConfig(652, 0.1),
+        "eq_time": RegisterConfig(653, processor=int),
+        "eq_timeout_exit": RegisterConfig(654, processor=int),
+        "eq_charging_interval": RegisterConfig(655, processor=int),
+        "input_mode": RegisterConfig(677, processor=int),
+        "buzzer_mode": RegisterConfig(678, processor=int),
+        "lcd_backlight": RegisterConfig(679, processor=int),
+        "lcd_auto_return": RegisterConfig(680, processor=int),
+        "energy_saving_mode": RegisterConfig(681, processor=int),
+        "overload_auto_restart": RegisterConfig(682, processor=int),
+        "overtemp_auto_restart": RegisterConfig(683, processor=int),
+        "overload_transfer_bypass": RegisterConfig(684, processor=int),
+        "dry_contact_mode": RegisterConfig(689, processor=int),
+        "auto_mains_output": RegisterConfig(690, processor=int),
+        "boot_method": RegisterConfig(693, processor=int),
+        "remote_switch": RegisterConfig(694, processor=int),
     }
 )
 

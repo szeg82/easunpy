@@ -21,6 +21,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from . import DOMAIN  # Import DOMAIN from __init__.py
 from .easunpy.async_isolar import AsyncISolar
+from .entity import EasunEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +96,7 @@ class DataCollector:
             self._data['grid'] = grid
             self._data['output'] = output
             self._data['system'] = status
+            self._data['config'] = status.config if status else None
             self._consecutive_failures = 0
             self._last_successful_update = datetime.now()  # Update timestamp on success
             _LOGGER.debug("DataCollector updated all data in bulk")
@@ -124,6 +126,20 @@ class DataCollector:
         """Close underlying inverter connection."""
         await self._isolar.close()
 
+    async def async_write_register(self, register_name: str, raw_value: int) -> bool:
+        """Write a register under the collector lock and refresh all entities."""
+        async with self._lock:
+            ok = await self._isolar.write_register(register_name, raw_value)
+            if not ok:
+                return False
+            try:
+                await asyncio.wait_for(self._do_update(), timeout=self._update_timeout)
+                for sensor in self._sensors:
+                    sensor.update_from_collector()
+            except Exception as err:
+                _LOGGER.warning(f"Post-write refresh failed for {register_name}: {err}")
+            return True
+
     async def async_probe_registers(self, test_write_reg: int | None = None) -> dict:
         """Probe config registers (600-695) under the collector lock."""
         ranges = [(600, 16), (630, 29), (675, 21)]
@@ -137,48 +153,24 @@ class DataCollector:
             "write_test": write_test,
         }
 
-class EasunSensor(SensorEntity):
+class EasunSensor(EasunEntity, SensorEntity):
     """Representation of an Easun Inverter sensor."""
 
     def __init__(self, data_collector, id, name, unit, data_type, data_attr, value_converter=None, entry_id=None):
         """Initialize the sensor."""
-        self._data_collector = data_collector
-        self._id = id
-        self._name = name
         self._unit = unit
-        self._data_type = data_type
-        self._data_attr = data_attr
         self._state = None
         self._value_converter = value_converter
-        self._available = True
         self._force_update = True  # Force update even if value hasn't changed
-        self._entry_id = entry_id
-        # Register this sensor with the data collector
-        self._data_collector.register_sensor(self)
+        super().__init__(data_collector, id, name, data_type, data_attr, entry_id)
 
-    def update_from_collector(self) -> None:
-        """Update sensor state from data collector."""
-        try:
-            data = self._data_collector.get_data(self._data_type)
-            if data:
-                if self._data_attr == "inverter_time":
-                    value = data.inverter_time.isoformat() if data.inverter_time else None
-                else:
-                    value = getattr(data, self._data_attr)
-                if self._value_converter is not None:
-                    value = self._value_converter(value)
-                self._state = value
-                self._available = True
-                _LOGGER.debug(f"Sensor {self._name} updated with state: {self._state}")
-            else:
-                _LOGGER.warning(f"No {self._data_type} data available")
-                self._available = False
-        except Exception as e:
-            _LOGGER.error(f"Error updating sensor {self._name}: {str(e)}")
-            self._available = False
-        
-        # Trigger state update in Home Assistant
-        self.async_write_ha_state()
+    def _apply_collector_value(self, value) -> None:
+        if self._data_attr == "inverter_time" and value is not None:
+            value = value.isoformat()
+        if self._value_converter is not None:
+            value = self._value_converter(value)
+        self._state = value
+        _LOGGER.debug(f"Sensor {self._name} updated with state: {self._state}")
 
     def update(self) -> None:
         """No-op update method as sensors are updated by the data collector."""
@@ -186,10 +178,7 @@ class EasunSensor(SensorEntity):
 
     @property
     def force_update(self) -> bool:
-        """Return True if state updates should be forced.
-        If True, a state change will be triggered anytime the state property is updated
-        even if the value hasn't changed.
-        """
+        """Return True if state updates should be forced."""
         return self._force_update
 
     @property
@@ -199,26 +188,6 @@ class EasunSensor(SensorEntity):
             'data_type': self._data_type,
             'data_attribute': self._data_attr,
         }
-
-    @property
-    def available(self) -> bool:
-        """Return True if entity is available."""
-        return self._available
-
-    @property
-    def should_poll(self) -> bool:
-        """Return False as entity should not be polled individually."""
-        return False
-
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return f"Easun {self._name}"
-
-    @property
-    def unique_id(self):
-        """Return a unique ID."""
-        return f"easun_inverter_{self._id}"
 
     @property
     def state(self):
@@ -267,6 +236,14 @@ async def async_setup_entry(
         """Convert frequency from centihz to hz."""
         return value / 100 if value is not None else None
 
+    def hhmm_converter(value):
+        """Format HHMM integer schedule time as HH:MM."""
+        if value is None:
+            return None
+        if 0 <= value <= 2359:
+            return f"{value // 100:02d}:{value % 100:02d}"
+        return str(value)
+
     entities = [
         EasunSensor(data_collector, "battery_voltage", "Battery Voltage", UnitOfElectricPotential.VOLT, "battery", "voltage", None, config_entry.entry_id),
         EasunSensor(data_collector, "battery_current", "Battery Current", UnitOfElectricCurrent.AMPERE, "battery", "current", None, config_entry.entry_id),
@@ -312,6 +289,10 @@ async def async_setup_entry(
         EasunSensor(data_collector, "charger_source_priority", "Charger Source Priority", None, "system", "charger_source_priority_name", None, config_entry.entry_id),
         EasunSensor(data_collector, "protocol_number", "Protocol Number", None, "system", "protocol_number", None, config_entry.entry_id),
         EasunSensor(data_collector, "serial_number", "Serial Number", None, "system", "serial_number", None, config_entry.entry_id),
+        EasunSensor(data_collector, "secondary_output_priority_start_time", "Secondary Output Priority Start Time", None, "config", "secondary_output_priority_start_time", hhmm_converter, config_entry.entry_id),
+        EasunSensor(data_collector, "secondary_output_priority_end_time", "Secondary Output Priority End Time", None, "config", "secondary_output_priority_end_time", hhmm_converter, config_entry.entry_id),
+        EasunSensor(data_collector, "secondary_charging_priority_start_time", "Secondary Charging Priority Start Time", None, "config", "secondary_charging_priority_start_time", hhmm_converter, config_entry.entry_id),
+        EasunSensor(data_collector, "secondary_charging_priority_end_time", "Secondary Charging Priority End Time", None, "config", "secondary_charging_priority_end_time", hhmm_converter, config_entry.entry_id),
     ]
     
     add_entities(entities, False)  # Set update_before_add to False since we're managing updates separately

@@ -119,28 +119,29 @@ class AsyncISolar:
         return battery, pv, grid, output, status
 
     async def write_register(self, register_name: str, value: int) -> bool:
-        """Write a value to a single register."""
+        """Write a raw integer value to a single holding register."""
         address = self.model_config.get_address(register_name)
         if address is None or address == 0:
             logger.error(f"Register {register_name} not found or not writable for model {self.model}")
             return False
 
-        # Apply inverse scaling if needed (not implemented yet, assuming raw value for now or handled by caller)
-        # For now, we assume the caller provides the raw integer value to be written
-        
         transaction_id = self._get_next_transaction_id()
-        request = create_write_request(transaction_id, 0x0001, 0x00, 0x06, address, value)
-        
-        logger.info(f"Writing value {value} to register {register_name} (address {address})")
+        write_fc = self.model_config.write_function_code
+        if write_fc == 0x10:
+            request = create_write_multiple_request(transaction_id, 0x0001, 0x00, address, [value])
+        else:
+            request = create_write_request(transaction_id, 0x0001, 0x00, write_fc, address, value)
+
+        logger.info(f"Writing value {value} to register {register_name} (address {address}, fc=0x{write_fc:02x})")
         responses = await self.client.send_bulk([request])
-        
+
         if responses and len(responses) > 0:
             logger.debug(f"Write response: {responses[0]}")
-            ok, detail = decode_write_response(responses[0], 0x06)
+            ok, detail = decode_write_response(responses[0], write_fc)
             if not ok:
                 logger.error(f"Write failed for {register_name} (address {address}): {detail}")
             return ok
-        
+
         return False
 
     async def close(self) -> None:
@@ -348,6 +349,11 @@ class AsyncISolar:
 
                 out_prio = values.get("output_source_priority")
                 chg_prio = values.get("charger_source_priority")
+                config_values = {
+                    k: v
+                    for k, v in values.items()
+                    if 600 <= (self.model_config.get_address(k) or 0) <= 695
+                }
                 return SystemStatus(
                     operating_mode=op_mode,
                     mode_name=mode_name,
@@ -363,6 +369,7 @@ class AsyncISolar:
                     serial_number=self._decode_serial_number(values),
                     output_source_priority_name=OUTPUT_SOURCE_PRIORITY_MAP.get(out_prio, str(out_prio)) if out_prio is not None else None,
                     charger_source_priority_name=CHARGER_SOURCE_PRIORITY_MAP.get(chg_prio, str(chg_prio)) if chg_prio is not None else None,
+                    config=config_values,
                 )
         except Exception as e:
             logger.warning(f"Failed to create SystemStatus: {e}")

@@ -1,103 +1,76 @@
 """Support for Easun Inverter select entities."""
+from __future__ import annotations
+
+from dataclasses import dataclass
 import logging
+
 from homeassistant.components.select import SelectEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.config_entries import ConfigEntry
 
-from . import DOMAIN
-from .sensor import DataCollector
+from .entity import EasunEntity, setup_configured_entities
 
 _LOGGER = logging.getLogger(__name__)
 
-class EasunSelect(SelectEntity):
+
+@dataclass(frozen=True)
+class SelectSpec:
+    """Declarative specification for an inverter select setting."""
+
+    register_key: str
+    name: str
+    options: dict[int, str]
+
+
+SELECT_SPECS: tuple[SelectSpec, ...] = (
+    SelectSpec("output_mode", "Output Mode", {0: "Single", 1: "Parallel", 2: "3P1", 3: "3P2", 4: "3P3", 5: "2P1", 6: "2P2"}),
+    SelectSpec("output_source_priority", "Output Source Priority", {1: "SUB", 2: "SBU", 3: "SUF"}),
+    SelectSpec("secondary_output_priority", "Secondary Output Priority", {0: "OFF", 1: "SUB", 2: "SBU", 3: "SUF"}),
+    SelectSpec("output_voltage_setting", "Output Voltage Setting", {2200: "220V", 2300: "230V", 2400: "240V"}),
+    SelectSpec("output_frequency_setting", "Output Frequency Setting", {5000: "50Hz", 6000: "60Hz"}),
+    SelectSpec("battery_type", "Battery Type", {0: "AGM", 1: "FLD", 2: "USER", 4: "Li2", 6: "Li4", 8: "LiB"}),
+    SelectSpec("charger_source_priority", "Charger Source Priority", {1: "SOF", 2: "SNU", 3: "OSO", 4: "SOR"}),
+    SelectSpec("secondary_charging_priority", "Secondary Charging Priority", {0: "OFF", 1: "SOF", 2: "SNU", 3: "OSO", 4: "SOR"}),
+    SelectSpec("input_mode", "Input Mode", {0: "APL", 1: "UPS", 2: "GNT"}),
+    SelectSpec("buzzer_mode", "Buzzer Mode", {0: "Beeps OFF", 1: "Beeps ON", 2: "Mute on input change", 3: "Beeps only in fault"}),
+    SelectSpec("boot_method", "Boot Method", {0: "Local or remote", 1: "Only local", 2: "Only remote"}),
+)
+
+
+class EasunSelect(EasunEntity, SelectEntity):
     """Representation of an Easun Inverter select entity."""
 
-    def __init__(self, data_collector, id, name, data_type, data_attr, options_map, entry_id=None):
-        """Initialize the select entity."""
-        self._data_collector = data_collector
-        self._id = id
-        self._name = name
-        self._data_type = data_type
-        self._data_attr = data_attr
-        self._options_map = options_map  # Dictionary of {value: label}
-        self._reverse_options_map = {v: k for k, v in options_map.items()}
-        self._current_option = None
-        self._available = True
-        self._entry_id = entry_id
-        
-        # Register with data collector to update state when data is fetched
-        self._data_collector.register_sensor(self)
+    _attr_entity_category = EntityCategory.CONFIG
 
-    def update_from_collector(self) -> None:
-        """Update select state from data collector."""
-        try:
-            data = self._data_collector.get_data(self._data_type)
-            if data:
-                # We need to make sure the data model has these attributes
-                # For now, we might need to read them separately if they aren't in the bulk read
-                # But for this implementation, we assume they are available or will be added
-                value = getattr(data, self._data_attr, None)
-                if value in self._options_map:
-                    self._current_option = self._options_map[value]
-                self._available = True
-            else:
-                self._available = False
-        except Exception as e:
-            _LOGGER.error(f"Error updating select {self._name}: {str(e)}")
-            self._available = False
-        
-        self.async_write_ha_state()
+    def __init__(self, data_collector, spec: SelectSpec, entry_id: str) -> None:
+        self._options_map = spec.options
+        self._reverse_options_map = {label: val for val, label in spec.options.items()}
+        self._current_option: str | None = None
+        super().__init__(data_collector, spec.register_key, spec.name, "config", spec.register_key, entry_id)
 
-    @property
-    def name(self):
-        """Return the name of the select entity."""
-        return f"Easun {self._name}"
-
-    @property
-    def unique_id(self):
-        """Return a unique ID."""
-        return f"easun_inverter_{self._id}"
+    def _apply_collector_value(self, value) -> None:
+        self._current_option = self._options_map.get(value) if value is not None else None
 
     @property
     def options(self) -> list[str]:
-        """Return a set of selectable options."""
         return list(self._options_map.values())
 
     @property
     def current_option(self) -> str | None:
-        """Return the selected entity option to represent the entity state."""
         return self._current_option
 
-    @property
-    def available(self) -> bool:
-        """Return True if entity is available."""
-        return self._available
-
-    @property
-    def should_poll(self) -> bool:
-        """Return False as entity is updated by the data collector."""
-        return False
-
     async def async_select_option(self, option: str) -> None:
-        """Change the selected option."""
         if option not in self._reverse_options_map:
-            _LOGGER.error(f"Invalid option selected: {option}")
+            _LOGGER.error(f"Invalid option selected for {self._name}: {option}")
             return
-
         value = self._reverse_options_map[option]
         _LOGGER.info(f"Setting {self._name} to {option} (value: {value})")
-        
-        # Call the library to write the value
-        success = await self._data_collector._isolar.write_register(self._data_attr, value)
-        
-        if success:
+        if await self._write_and_refresh(value):
             self._current_option = option
             self.async_write_ha_state()
-            # Trigger a data refresh to confirm the change
-            await self._data_collector.update_data()
-        else:
-            _LOGGER.error(f"Failed to set {self._name} to {option}")
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -105,46 +78,4 @@ async def async_setup_entry(
     add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Easun Inverter select entities."""
-    _LOGGER.debug("Setting up Easun Inverter select entities")
-    
-    data_collector = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
-    
-    # Define options for priorities
-    # SMG II 11kW registers:
-    # 601: Output Source Priority (1: SUB, 2: SBU, 3: USB/Solar First)
-    # 632: Charger Source Priority (1: Solar First, 2: Solar & Utility, 3: Only Solar)
-    
-    output_priority_options = {
-        1: "Solar-Utility-Battery (SUB)",
-        2: "Solar-Battery-Utility (SBU)",
-        3: "Utility-Solar-Battery (USB)",
-    }
-    
-    charger_priority_options = {
-        1: "Solar First",
-        2: "Solar and Utility",
-        3: "Only Solar",
-    }
-
-    entities = [
-        EasunSelect(
-            data_collector, 
-            "output_source_priority", 
-            "Output Source Priority", 
-            "system", 
-            "output_source_priority", 
-            output_priority_options,
-            config_entry.entry_id
-        ),
-        EasunSelect(
-            data_collector, 
-            "charger_source_priority", 
-            "Charger Source Priority", 
-            "system", 
-            "charger_source_priority", 
-            charger_priority_options,
-            config_entry.entry_id
-        ),
-    ]
-    
-    add_entities(entities)
+    setup_configured_entities(hass, config_entry, add_entities, SELECT_SPECS, EasunSelect)
