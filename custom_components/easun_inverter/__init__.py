@@ -91,9 +91,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Cleanup any update listeners and close open Modbus TCP socket
     if entry.entry_id in hass.data[DOMAIN]:
         entry_data = hass.data[DOMAIN][entry.entry_id]
-        if "update_listener" in entry_data:
-            _LOGGER.debug("Cancelling update listener")
-            entry_data["update_listener"]()
+        for key in ("update_listener", "config_update_listener"):
+            unsub = entry_data.pop(key, None)
+            if unsub:
+                _LOGGER.debug("Cancelling %s", key)
+                unsub()
         if "coordinator" in entry_data:
             await entry_data["coordinator"].async_close()
     

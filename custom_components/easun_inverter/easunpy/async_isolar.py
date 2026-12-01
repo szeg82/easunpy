@@ -81,42 +81,75 @@ class AsyncISolar:
             logger.error(f"Error reading register groups: {str(e)}")
             return [None] * len(register_groups)
 
-    async def get_all_data(self) -> tuple[Optional[BatteryData], Optional[PVData], Optional[GridData], Optional[OutputData], Optional[SystemStatus]]:
-        """Get all inverter data in a single bulk request."""
-        logger.warning(f"Getting all data for model: {self.model}")
-        
-        # Group registers efficiently for bulk reading
-        register_groups = self._create_register_groups()
-        
+    async def _read_values(self, category: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Read and decode register values for the given category (or all if None)."""
+        register_groups = self._create_register_groups(category=category)
+        if not register_groups:
+            return {}
+
         results = await self._read_registers_bulk(register_groups)
-        if not results:
-            return None, None, None, None, None
-            
-        # Create a dictionary to store all the read values
-        values = {}
-        
-        # Process the results and apply scaling factors
+        if not results or all(r is None for r in results):
+            return None
+
+        values: Dict[str, Any] = {}
         for i, (start_address, count) in enumerate(register_groups):
             if results[i] is None:
                 continue
-                
-            # Find which registers these values correspond to
+
             for reg_name, config in self.model_config.register_map.items():
-                if config.address >= start_address and config.address < start_address + count:
-                    # Calculate the index in the results array
+                if category is not None and config.category != category:
+                    continue
+                if start_address <= config.address < start_address + count:
                     idx = config.address - start_address
                     if idx < len(results[i]):
-                        # Process the value with the appropriate scaling factor
                         values[reg_name] = self.model_config.process_value(reg_name, results[i][idx])
-        
-        # Create data objects from the processed values
-        battery = self._create_battery_data(values)
-        pv = self._create_pv_data(values)
-        grid = self._create_grid_data(values)
-        output = self._create_output_data(values)
-        status = self._create_system_status(values)
-        
-        return battery, pv, grid, output, status
+        return values
+
+    def _build_data_tuple(
+        self, values: Optional[Dict[str, Any]]
+    ) -> tuple[Optional[BatteryData], Optional[PVData], Optional[GridData], Optional[OutputData], Optional[SystemStatus]]:
+        if not values:
+            return None, None, None, None, None
+        return (
+            self._create_battery_data(values),
+            self._create_pv_data(values),
+            self._create_grid_data(values),
+            self._create_output_data(values),
+            self._create_system_status(values),
+        )
+
+    async def get_telemetry_data(
+        self,
+    ) -> tuple[Optional[BatteryData], Optional[PVData], Optional[GridData], Optional[OutputData], Optional[SystemStatus]]:
+        """Get fast-changing telemetry data without reading slow configuration registers."""
+        logger.debug(f"Getting telemetry data for model: {self.model}")
+        values = await self._read_values(category="telemetry")
+        return self._build_data_tuple(values)
+
+    async def get_config_data(self) -> Optional[Dict[str, Any]]:
+        """Get configuration and static metadata registers."""
+        logger.debug(f"Getting configuration data for model: {self.model}")
+        values = await self._read_values(category="config")
+        if values is None:
+            return None
+        if not values:
+            return {}
+        out_prio = values.get("output_source_priority")
+        chg_prio = values.get("charger_source_priority")
+        if out_prio is not None:
+            values["output_source_priority_name"] = OUTPUT_SOURCE_PRIORITY_MAP.get(out_prio, str(out_prio))
+        if chg_prio is not None:
+            values["charger_source_priority_name"] = CHARGER_SOURCE_PRIORITY_MAP.get(chg_prio, str(chg_prio))
+        serial = self._decode_serial_number(values)
+        if serial is not None:
+            values["serial_number"] = serial
+        return values
+
+    async def get_all_data(self) -> tuple[Optional[BatteryData], Optional[PVData], Optional[GridData], Optional[OutputData], Optional[SystemStatus]]:
+        """Get all inverter data in a single bulk request."""
+        logger.debug(f"Getting all data for model: {self.model}")
+        values = await self._read_values(category=None)
+        return self._build_data_tuple(values)
 
     async def write_register(self, register_name: str, value: int) -> bool:
         """Write a raw integer value to a single holding register."""
@@ -187,12 +220,13 @@ class AsyncISolar:
         }
 
         
-    def _create_register_groups(self) -> list[tuple[int, int]]:
+    def _create_register_groups(self, category: Optional[str] = None) -> list[tuple[int, int]]:
         """Create optimized register groups for reading."""
-        # Get all valid register addresses
+        # Get all valid register addresses for the requested category
         addresses = [
-            config.address for config in self.model_config.register_map.values() 
-            if config.address > 0  # Skip registers with address 0 (not supported)
+            config.address
+            for config in self.model_config.register_map.values()
+            if config.address > 0 and (category is None or config.category == category)
         ]
         
         if not addresses:
@@ -333,9 +367,10 @@ class AsyncISolar:
                     hour = values["time_register_3"]
                     minute = values["time_register_4"]
                     second = values["time_register_5"]
-                    inverter_timestamp = datetime.datetime(year, month, day, hour, minute, second)
+                    if year > 0 and month > 0 and day > 0:
+                        inverter_timestamp = datetime.datetime(year, month, day, hour, minute, second)
                 except Exception as e:
-                    logger.warning(f"Failed to create timestamp: {e}")
+                    logger.debug(f"Failed to create timestamp: {e}")
 
             # Create operating mode
             if "operation_mode" in values:

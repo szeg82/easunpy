@@ -17,13 +17,21 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
 from . import DOMAIN  # Import DOMAIN from __init__.py
 from .easunpy.async_isolar import AsyncISolar
 from .entity import EasunEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+
+_CONFIG_SYSTEM_SENSOR_IDS = {
+    "protocol_number",
+    "serial_number",
+    "output_source_priority",
+    "charger_source_priority",
+}
 
 
 class DataCollector:
@@ -46,6 +54,30 @@ class DataCollector:
         self._sensors.append(sensor)
         _LOGGER.debug(f"Registered sensor: {sensor.name}")
 
+    def _notify_entities(self, config_only: bool = False) -> None:
+        """Notify either telemetry entities or config entities."""
+        for entity in self._sensors:
+            is_config_entity = entity._data_type == "config" or entity._id in _CONFIG_SYSTEM_SENSOR_IDS
+            if is_config_entity == config_only:
+                entity.update_from_collector()
+
+    def _apply_cached_config_to_system(self, status) -> None:
+        """Copy cached config fields onto SystemStatus so fast telemetry preserves them."""
+        config = self._data.get("config")
+        if not status or not config:
+            return
+        status.config = config
+        if "protocol_number" in config:
+            status.protocol_number = config["protocol_number"]
+        if "serial_number" in config:
+            status.serial_number = config["serial_number"]
+        if "output_source_priority" in config:
+            status.output_source_priority = config["output_source_priority"]
+            status.output_source_priority_name = config.get("output_source_priority_name")
+        if "charger_source_priority" in config:
+            status.charger_source_priority = config["charger_source_priority"]
+            status.charger_source_priority_name = config.get("charger_source_priority_name")
+
     async def is_update_stuck(self) -> bool:
         """Check if the update process is stuck."""
         if self._last_update_start is None:
@@ -55,22 +87,17 @@ class DataCollector:
         return time_since_update > self._update_timeout
 
     async def update_data(self):
-        """Fetch all data from the inverter asynchronously using bulk request."""
+        """Fetch fast telemetry data from the inverter asynchronously."""
         if not await self._lock.acquire():
             _LOGGER.warning("Could not acquire lock for update")
             return
 
         try:
-            # Create a task for the actual data collection
             update_task = asyncio.create_task(self._do_update())
-            
-            # Wait for the task with timeout
             try:
                 await asyncio.wait_for(update_task, timeout=self._update_timeout)
-                # Update all registered sensors after successful data fetch
-                for sensor in self._sensors:
-                    sensor.update_from_collector()
-                _LOGGER.debug("Updated all registered sensors")
+                self._notify_entities(config_only=False)
+                _LOGGER.debug("Updated telemetry sensors")
             except asyncio.TimeoutError:
                 _LOGGER.error("Update timed out, cancelling task")
                 update_task.cancel()
@@ -78,35 +105,59 @@ class DataCollector:
                     await update_task
                 except asyncio.CancelledError:
                     _LOGGER.debug("Update task cancelled successfully")
+                await self._isolar.close()
                 raise Exception("Update timed out")
-            
         finally:
             self._lock.release()
 
     async def _do_update(self):
-        """Actual update implementation."""
+        """Actual fast telemetry update implementation."""
         try:
-            _LOGGER.debug(f"Starting data update using model: {self._isolar.model}")
-            battery, pv, grid, output, status = await self._isolar.get_all_data()
+            _LOGGER.debug(f"Starting telemetry update using model: {self._isolar.model}")
+            battery, pv, grid, output, status = await self._isolar.get_telemetry_data()
             if all(x is None for x in (battery, pv, grid, output, status)):
                 raise Exception("No data received from inverter")
             
+            self._apply_cached_config_to_system(status)
             self._data['battery'] = battery
             self._data['pv'] = pv
             self._data['grid'] = grid
             self._data['output'] = output
             self._data['system'] = status
-            self._data['config'] = status.config if status else None
             self._consecutive_failures = 0
-            self._last_successful_update = datetime.now()  # Update timestamp on success
-            _LOGGER.debug("DataCollector updated all data in bulk")
+            self._last_successful_update = datetime.now()
+            _LOGGER.debug("DataCollector updated telemetry data")
         except Exception as e:
             self._consecutive_failures += 1
-            delay = min(30, 2 ** self._consecutive_failures)  # Exponential backoff, max 5 minutes
-            _LOGGER.error(f"Error updating data in bulk (attempt {self._consecutive_failures}): {str(e)}")
-            _LOGGER.warning(f"Will retry with increased delay of {delay} seconds")
-            await asyncio.sleep(delay)
+            _LOGGER.error(f"Error updating telemetry data (attempt {self._consecutive_failures}): {str(e)}")
             raise
+
+    async def update_config_data(self):
+        """Fetch slow-changing configuration registers independently from fast telemetry."""
+        async with self._lock:
+            update_task = asyncio.create_task(self._do_config_update())
+            try:
+                await asyncio.wait_for(update_task, timeout=self._update_timeout)
+                self._notify_entities(config_only=True)
+                _LOGGER.debug("Updated config entities")
+            except asyncio.TimeoutError:
+                _LOGGER.error("Config update timed out, cancelling task")
+                update_task.cancel()
+                try:
+                    await update_task
+                except asyncio.CancelledError:
+                    pass
+                await self._isolar.close()
+            except Exception as err:
+                _LOGGER.warning(f"Config update failed: {err}")
+
+    async def _do_config_update(self):
+        """Actual slow config update implementation."""
+        config = await self._isolar.get_config_data()
+        if config is None:
+            raise Exception("No config data received from inverter")
+        self._data['config'] = config
+        self._apply_cached_config_to_system(self._data.get('system'))
 
     def get_data(self, data_type):
         """Get data for a specific type."""
@@ -127,17 +178,16 @@ class DataCollector:
         await self._isolar.close()
 
     async def async_write_register(self, register_name: str, raw_value: int) -> bool:
-        """Write a register under the collector lock and refresh all entities."""
+        """Write a register under the collector lock and refresh config entities."""
         async with self._lock:
             ok = await self._isolar.write_register(register_name, raw_value)
             if not ok:
                 return False
             try:
-                await asyncio.wait_for(self._do_update(), timeout=self._update_timeout)
-                for sensor in self._sensors:
-                    sensor.update_from_collector()
+                await asyncio.wait_for(self._do_config_update(), timeout=self._update_timeout)
+                self._notify_entities(config_only=True)
             except Exception as err:
-                _LOGGER.warning(f"Post-write refresh failed for {register_name}: {err}")
+                _LOGGER.warning(f"Post-write config refresh failed for {register_name}: {err}")
             return True
 
     async def async_probe_registers(self, test_write_reg: int | None = None) -> dict:
@@ -335,17 +385,37 @@ async def async_setup_entry(
     hass.data[DOMAIN][config_entry.entry_id]["update_function"] = update_data_collector
     hass.data[DOMAIN][config_entry.entry_id]["scan_interval"] = scan_interval
     
-    # Create the update listener and store it in the domain data
+    # Fast telemetry polling loop (scan_interval, e.g. 30s)
     update_listener = async_track_time_interval(
         hass, 
         update_data_collector, 
         timedelta(seconds=scan_interval)
     )
     hass.data[DOMAIN][config_entry.entry_id]["update_listener"] = update_listener
-    
-    # Register config entry unload function to clean up resources
-    config_entry.async_on_unload(
-        lambda: hass.data[DOMAIN][config_entry.entry_id]["update_listener"]()
+
+    async def update_config_collector(now):
+        """Update slow-changing configuration entities."""
+        await data_collector.update_config_data()
+
+    # Slow config polling loop (10 minutes), plus quick initial fetches after startup
+    config_update_listener = async_track_time_interval(
+        hass,
+        update_config_collector,
+        timedelta(seconds=600),
     )
+    hass.data[DOMAIN][config_entry.entry_id]["config_update_listener"] = config_update_listener
+    cancel_initial_telemetry = async_call_later(hass, 2, update_data_collector)
+    cancel_initial_config = async_call_later(hass, 8, update_config_collector)
+
+    def _cleanup_listeners():
+        cancel_initial_telemetry()
+        cancel_initial_config()
+        entry_map = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
+        for key in ("update_listener", "config_update_listener"):
+            unsub = entry_map.pop(key, None)
+            if unsub:
+                unsub()
+
+    config_entry.async_on_unload(_cleanup_listeners)
     
     _LOGGER.debug("Easun Inverter sensors added")
